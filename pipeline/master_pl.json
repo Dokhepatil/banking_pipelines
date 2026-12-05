@@ -1,0 +1,784 @@
+{
+	"name": "master_pl",
+	"properties": {
+		"activities": [
+			{
+				"name": "get_config",
+				"type": "Lookup",
+				"dependsOn": [],
+				"policy": {
+					"timeout": "0.12:00:00",
+					"retry": 0,
+					"retryIntervalInSeconds": 30,
+					"secureOutput": false,
+					"secureInput": false
+				},
+				"userProperties": [],
+				"typeProperties": {
+					"source": {
+						"type": "AzureSqlSource",
+						"sqlReaderQuery": "SELECT\n    config_id,\n    source_schema,\n    source_table,\n    watermark_column,\n    load_type,\n    last_watermark,\n    is_active\nFROM dbo.etl_config\nWHERE is_active = 1\nORDER BY config_id;",
+						"queryTimeout": "02:00:00",
+						"partitionOption": "None"
+					},
+					"dataset": {
+						"referenceName": "DS_SQL_BANKING",
+						"type": "DatasetReference"
+					},
+					"firstRowOnly": false
+				}
+			},
+			{
+				"name": "process_table",
+				"type": "ForEach",
+				"dependsOn": [
+					{
+						"activity": "get_config",
+						"dependencyConditions": [
+							"Succeeded"
+						]
+					}
+				],
+				"userProperties": [],
+				"typeProperties": {
+					"items": {
+						"value": "@activity('get_config').output.value",
+						"type": "Expression"
+					},
+					"isSequential": true,
+					"activities": [
+						{
+							"name": "start_audit",
+							"type": "SqlServerStoredProcedure",
+							"dependsOn": [],
+							"policy": {
+								"timeout": "0.12:00:00",
+								"retry": 0,
+								"retryIntervalInSeconds": 30,
+								"secureOutput": false,
+								"secureInput": false
+							},
+							"userProperties": [],
+							"typeProperties": {
+								"storedProcedureName": "[dbo].[usp_start_audit]",
+								"storedProcedureParameters": {
+									"load_type": {
+										"value": {
+											"value": "@item().load_type",
+											"type": "Expression"
+										},
+										"type": "String"
+									},
+									"old_watermark": {
+										"value": {
+											"value": "@if(\n    empty(item().last_watermark),\n    '1900-01-01T00:00:00',\n    item().last_watermark\n)",
+											"type": "Expression"
+										},
+										"type": "DateTime"
+									},
+									"pipeline_run_id": {
+										"value": {
+											"value": "@pipeline().RunId",
+											"type": "Expression"
+										},
+										"type": "String"
+									},
+									"source_table": {
+										"value": {
+											"value": "@item().source_table",
+											"type": "Expression"
+										},
+										"type": "String"
+									}
+								}
+							},
+							"linkedServiceName": {
+								"referenceName": "LS_SQL_BANKING",
+								"type": "LinkedServiceReference"
+							}
+						},
+						{
+							"name": "has_watermark",
+							"description": "",
+							"type": "IfCondition",
+							"dependsOn": [
+								{
+									"activity": "start_audit",
+									"dependencyConditions": [
+										"Succeeded"
+									]
+								}
+							],
+							"userProperties": [],
+							"typeProperties": {
+								"expression": {
+									"value": "@not(empty(item().watermark_column))",
+									"type": "Expression"
+								},
+								"ifFalseActivities": [
+									{
+										"name": "sql_to_adls_full",
+										"type": "Copy",
+										"dependsOn": [],
+										"policy": {
+											"timeout": "0.12:00:00",
+											"retry": 0,
+											"retryIntervalInSeconds": 30,
+											"secureOutput": false,
+											"secureInput": false
+										},
+										"userProperties": [],
+										"typeProperties": {
+											"source": {
+												"type": "AzureSqlSource",
+												"sqlReaderQuery": {
+													"value": "@concat(\n    'SELECT * FROM [',\n    item().source_schema,\n    '].[',\n    item().source_table,\n    ']'\n)",
+													"type": "Expression"
+												},
+												"queryTimeout": "02:00:00",
+												"partitionOption": "None"
+											},
+											"sink": {
+												"type": "ParquetSink",
+												"storeSettings": {
+													"type": "AzureBlobFSWriteSettings",
+													"copyBehavior": "PreserveHierarchy"
+												},
+												"formatSettings": {
+													"type": "ParquetWriteSettings"
+												}
+											},
+											"enableStaging": false,
+											"translator": {
+												"type": "TabularTranslator",
+												"typeConversion": true,
+												"typeConversionSettings": {
+													"allowDataTruncation": true,
+													"treatBooleanAsNumber": false
+												}
+											}
+										},
+										"inputs": [
+											{
+												"referenceName": "DS_SQL_BANKING",
+												"type": "DatasetReference"
+											}
+										],
+										"outputs": [
+											{
+												"referenceName": "DS_ADLS_BANKING",
+												"type": "DatasetReference",
+												"parameters": {
+													"folderPath": "@concat(     item().source_table,     '/load_date=',     formatDateTime(utcNow(),'yyyy-MM-dd'),     '/run_id=',     pipeline().RunId )",
+													"fileName": "@concat(item().source_table,'.parquet')"
+												}
+											}
+										]
+									},
+									{
+										"name": "finish_audit_success_full",
+										"type": "SqlServerStoredProcedure",
+										"dependsOn": [
+											{
+												"activity": "sql_to_adls_full",
+												"dependencyConditions": [
+													"Succeeded"
+												]
+											}
+										],
+										"policy": {
+											"timeout": "0.12:00:00",
+											"retry": 0,
+											"retryIntervalInSeconds": 30,
+											"secureOutput": false,
+											"secureInput": false
+										},
+										"userProperties": [],
+										"typeProperties": {
+											"storedProcedureName": "[dbo].[usp_finish_audit]",
+											"storedProcedureParameters": {
+												"error_message": {
+													"value": null,
+													"type": "String"
+												},
+												"new_watermark": {
+													"value": null,
+													"type": "DateTime"
+												},
+												"pipeline_run_id": {
+													"value": {
+														"value": "@pipeline().RunId",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"rows_copied": {
+													"value": {
+														"value": "@activity('sql_to_adls_full').output.rowsCopied",
+														"type": "Expression"
+													},
+													"type": "Int64"
+												},
+												"source_table": {
+													"value": {
+														"value": "@item().source_table",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"status": {
+													"value": "SUCCESS",
+													"type": "String"
+												}
+											}
+										},
+										"linkedServiceName": {
+											"referenceName": "LS_SQL_BANKING",
+											"type": "LinkedServiceReference"
+										}
+									},
+									{
+										"name": "audit_failed_full",
+										"type": "SqlServerStoredProcedure",
+										"dependsOn": [
+											{
+												"activity": "sql_to_adls_full",
+												"dependencyConditions": [
+													"Failed"
+												]
+											}
+										],
+										"policy": {
+											"timeout": "0.12:00:00",
+											"retry": 0,
+											"retryIntervalInSeconds": 30,
+											"secureOutput": false,
+											"secureInput": false
+										},
+										"userProperties": [],
+										"typeProperties": {
+											"storedProcedureName": "[dbo].[usp_finish_audit]",
+											"storedProcedureParameters": {
+												"error_message": {
+													"value": {
+														"value": "@activity('sql_to_adls_full').error.message",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"new_watermark": {
+													"value": null,
+													"type": "DateTime"
+												},
+												"pipeline_run_id": {
+													"value": {
+														"value": "@pipeline().RunId",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"rows_copied": {
+													"value": null,
+													"type": "Int64"
+												},
+												"source_table": {
+													"value": {
+														"value": "@item().source_table",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"status": {
+													"value": "FAILED",
+													"type": "String"
+												}
+											}
+										},
+										"linkedServiceName": {
+											"referenceName": "LS_SQL_BANKING",
+											"type": "LinkedServiceReference"
+										}
+									},
+									{
+										"name": "Fail_full_copy",
+										"type": "Fail",
+										"dependsOn": [
+											{
+												"activity": "audit_failed_full",
+												"dependencyConditions": [
+													"Succeeded"
+												]
+											}
+										],
+										"userProperties": [],
+										"typeProperties": {
+											"message": {
+												"value": "@concat(     'Full load failed for table: ',     item().source_table,     '. Error: ',     activity('sql_to_adls_full').error.message )",
+												"type": "Expression"
+											},
+											"errorCode": "BANKING_FULL_COPY_FAILED"
+										}
+									}
+								],
+								"ifTrueActivities": [
+									{
+										"name": "get_max_watermark",
+										"type": "Lookup",
+										"dependsOn": [],
+										"policy": {
+											"timeout": "0.12:00:00",
+											"retry": 0,
+											"retryIntervalInSeconds": 30,
+											"secureOutput": false,
+											"secureInput": false
+										},
+										"userProperties": [],
+										"typeProperties": {
+											"source": {
+												"type": "AzureSqlSource",
+												"sqlReaderQuery": {
+													"value": "@concat(\n    'SELECT ISNULL(CONVERT(varchar(19), MAX([',\n    item().watermark_column,\n    ']), 120), ''1900-01-01 00:00:00'') AS max_watermark FROM [',\n    item().source_schema,\n    '].[',\n    item().source_table,\n    ']'\n)\n\n",
+													"type": "Expression"
+												},
+												"queryTimeout": "02:00:00",
+												"partitionOption": "None"
+											},
+											"dataset": {
+												"referenceName": "DS_SQL_BANKING",
+												"type": "DatasetReference"
+											},
+											"firstRowOnly": true
+										}
+									},
+									{
+										"name": "sql_to_adls_incremental",
+										"type": "Copy",
+										"dependsOn": [
+											{
+												"activity": "get_max_watermark",
+												"dependencyConditions": [
+													"Succeeded"
+												]
+											}
+										],
+										"policy": {
+											"timeout": "0.12:00:00",
+											"retry": 0,
+											"retryIntervalInSeconds": 30,
+											"secureOutput": false,
+											"secureInput": false
+										},
+										"userProperties": [],
+										"typeProperties": {
+											"source": {
+												"type": "AzureSqlSource",
+												"sqlReaderQuery": {
+													"value": "@concat(\n    'SELECT * FROM [',\n    item().source_schema,\n    '].[',\n    item().source_table,\n    '] WHERE [',\n    item().watermark_column,\n    '] <= ''',\n    string(activity('get_max_watermark').output.firstRow.max_watermark),\n    '''',\n    if(\n        equals(item().load_type,'INCREMENTAL'),\n        concat(\n            ' AND [',\n            item().watermark_column,\n            '] > ''',\n            string(item().last_watermark),\n            ''''\n        ),\n        ''\n    )\n)",
+													"type": "Expression"
+												},
+												"queryTimeout": "02:00:00",
+												"partitionOption": "None"
+											},
+											"sink": {
+												"type": "ParquetSink",
+												"storeSettings": {
+													"type": "AzureBlobFSWriteSettings",
+													"copyBehavior": "PreserveHierarchy"
+												},
+												"formatSettings": {
+													"type": "ParquetWriteSettings"
+												}
+											},
+											"enableStaging": false,
+											"translator": {
+												"type": "TabularTranslator",
+												"typeConversion": true,
+												"typeConversionSettings": {
+													"allowDataTruncation": true,
+													"treatBooleanAsNumber": false
+												}
+											}
+										},
+										"inputs": [
+											{
+												"referenceName": "DS_SQL_BANKING",
+												"type": "DatasetReference"
+											}
+										],
+										"outputs": [
+											{
+												"referenceName": "DS_ADLS_BANKING",
+												"type": "DatasetReference",
+												"parameters": {
+													"folderPath": "@concat(     item().source_table,     '/load_date=',     formatDateTime(utcNow(),'yyyy-MM-dd'),     '/run_id=',     pipeline().RunId )",
+													"fileName": "@concat(item().source_table,'.parquet')"
+												}
+											}
+										]
+									},
+									{
+										"name": "update_watermark",
+										"type": "SqlServerStoredProcedure",
+										"dependsOn": [
+											{
+												"activity": "sql_to_adls_incremental",
+												"dependencyConditions": [
+													"Succeeded"
+												]
+											}
+										],
+										"policy": {
+											"timeout": "0.12:00:00",
+											"retry": 0,
+											"retryIntervalInSeconds": 30,
+											"secureOutput": false,
+											"secureInput": false
+										},
+										"userProperties": [],
+										"typeProperties": {
+											"storedProcedureName": "[dbo].[usp_update_watermark]",
+											"storedProcedureParameters": {
+												"new_watermark": {
+													"value": {
+														"value": "@activity('get_max_watermark').output.firstRow.max_watermark",
+														"type": "Expression"
+													},
+													"type": "DateTime"
+												},
+												"source_table": {
+													"value": {
+														"value": "@item().source_table",
+														"type": "Expression"
+													},
+													"type": "String"
+												}
+											}
+										},
+										"linkedServiceName": {
+											"referenceName": "LS_SQL_BANKING",
+											"type": "LinkedServiceReference"
+										}
+									},
+									{
+										"name": "finish_audit_success",
+										"type": "SqlServerStoredProcedure",
+										"dependsOn": [
+											{
+												"activity": "update_watermark",
+												"dependencyConditions": [
+													"Succeeded"
+												]
+											}
+										],
+										"policy": {
+											"timeout": "0.12:00:00",
+											"retry": 0,
+											"retryIntervalInSeconds": 30,
+											"secureOutput": false,
+											"secureInput": false
+										},
+										"userProperties": [],
+										"typeProperties": {
+											"storedProcedureName": "[dbo].[usp_finish_audit]",
+											"storedProcedureParameters": {
+												"error_message": {
+													"value": null,
+													"type": "String"
+												},
+												"new_watermark": {
+													"value": {
+														"value": "@activity('get_max_watermark').output.firstRow.max_watermark",
+														"type": "Expression"
+													},
+													"type": "DateTime"
+												},
+												"pipeline_run_id": {
+													"value": {
+														"value": "@pipeline().RunId",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"rows_copied": {
+													"value": {
+														"value": "@activity('sql_to_adls_incremental').output.rowsCopied",
+														"type": "Expression"
+													},
+													"type": "Int64"
+												},
+												"source_table": {
+													"value": {
+														"value": "@item().source_table",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"status": {
+													"value": "SUCCESS",
+													"type": "String"
+												}
+											}
+										},
+										"linkedServiceName": {
+											"referenceName": "LS_SQL_BANKING",
+											"type": "LinkedServiceReference"
+										}
+									},
+									{
+										"name": "finish_audit_fail",
+										"type": "SqlServerStoredProcedure",
+										"dependsOn": [
+											{
+												"activity": "sql_to_adls_incremental",
+												"dependencyConditions": [
+													"Failed"
+												]
+											}
+										],
+										"policy": {
+											"timeout": "0.12:00:00",
+											"retry": 0,
+											"retryIntervalInSeconds": 30,
+											"secureOutput": false,
+											"secureInput": false
+										},
+										"userProperties": [],
+										"typeProperties": {
+											"storedProcedureName": "[dbo].[usp_finish_audit]",
+											"storedProcedureParameters": {
+												"error_message": {
+													"value": {
+														"value": "@activity('sql_to_adls_incremental').error.message",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"new_watermark": {
+													"value": null,
+													"type": "DateTime"
+												},
+												"pipeline_run_id": {
+													"value": {
+														"value": "@pipeline().RunId",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"rows_copied": {
+													"value": null,
+													"type": "Int64"
+												},
+												"source_table": {
+													"value": {
+														"value": "@item().source_table",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"status": {
+													"value": "FAILED",
+													"type": "String"
+												}
+											}
+										},
+										"linkedServiceName": {
+											"referenceName": "LS_SQL_BANKING",
+											"type": "LinkedServiceReference"
+										}
+									},
+									{
+										"name": "audit_failed_watermark",
+										"type": "SqlServerStoredProcedure",
+										"dependsOn": [
+											{
+												"activity": "update_watermark",
+												"dependencyConditions": [
+													"Failed"
+												]
+											}
+										],
+										"policy": {
+											"timeout": "0.12:00:00",
+											"retry": 0,
+											"retryIntervalInSeconds": 30,
+											"secureOutput": false,
+											"secureInput": false
+										},
+										"userProperties": [],
+										"typeProperties": {
+											"storedProcedureName": "[dbo].[usp_finish_audit]",
+											"storedProcedureParameters": {
+												"error_message": {
+													"value": {
+														"value": "@activity('update_watermark').error.message",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"new_watermark": {
+													"value": null,
+													"type": "DateTime"
+												},
+												"pipeline_run_id": {
+													"value": {
+														"value": "@pipeline().RunId",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"rows_copied": {
+													"value": null,
+													"type": "Int64"
+												},
+												"source_table": {
+													"value": {
+														"value": "@item().source_table",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"status": {
+													"value": "FAILED",
+													"type": "String"
+												}
+											}
+										},
+										"linkedServiceName": {
+											"referenceName": "LS_SQL_BANKING",
+											"type": "LinkedServiceReference"
+										}
+									},
+									{
+										"name": "audit_failed_lookup",
+										"type": "SqlServerStoredProcedure",
+										"dependsOn": [
+											{
+												"activity": "get_max_watermark",
+												"dependencyConditions": [
+													"Failed"
+												]
+											}
+										],
+										"policy": {
+											"timeout": "0.12:00:00",
+											"retry": 0,
+											"retryIntervalInSeconds": 30,
+											"secureOutput": false,
+											"secureInput": false
+										},
+										"userProperties": [],
+										"typeProperties": {
+											"storedProcedureName": "[dbo].[usp_finish_audit]",
+											"storedProcedureParameters": {
+												"error_message": {
+													"value": {
+														"value": "@activity('get_max_watermark').error.message",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"new_watermark": {
+													"value": null,
+													"type": "DateTime"
+												},
+												"pipeline_run_id": {
+													"value": {
+														"value": "@pipeline().RunId",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"rows_copied": {
+													"value": null,
+													"type": "Int64"
+												},
+												"source_table": {
+													"value": {
+														"value": "@item().source_table",
+														"type": "Expression"
+													},
+													"type": "String"
+												},
+												"status": {
+													"value": "FAILED",
+													"type": "String"
+												}
+											}
+										},
+										"linkedServiceName": {
+											"referenceName": "LS_SQL_BANKING",
+											"type": "LinkedServiceReference"
+										}
+									},
+									{
+										"name": "fail_lookup",
+										"type": "Fail",
+										"dependsOn": [
+											{
+												"activity": "audit_failed_lookup",
+												"dependencyConditions": [
+													"Succeeded"
+												]
+											}
+										],
+										"userProperties": [],
+										"typeProperties": {
+											"message": {
+												"value": "@concat(     'Maximum watermark lookup failed for table: ',     item().source_table,     '. Error: ',     activity('get_max_watermark').error.message )",
+												"type": "Expression"
+											},
+											"errorCode": "BANKING_LOOKUP_FAILED"
+										}
+									},
+									{
+										"name": "fail_copy",
+										"type": "Fail",
+										"dependsOn": [
+											{
+												"activity": "finish_audit_fail",
+												"dependencyConditions": [
+													"Succeeded"
+												]
+											}
+										],
+										"userProperties": [],
+										"typeProperties": {
+											"message": {
+												"value": "@concat(     'Data copy failed for table: ',     \n                     item().source_table,     \n             '. Error: ',     \n                    activity('sql_to_adls_incremental').error.message )",
+												"type": "Expression"
+											},
+											"errorCode": "BANKING_COPY_FAILED"
+										}
+									},
+									{
+										"name": "fail_watermark_update",
+										"type": "Fail",
+										"dependsOn": [
+											{
+												"activity": "audit_failed_watermark",
+												"dependencyConditions": [
+													"Succeeded"
+												]
+											}
+										],
+										"userProperties": [],
+										"typeProperties": {
+											"message": {
+												"value": "@concat(     'Watermark update failed for table: ',     item().source_table,     '. Error: ',     activity('update_watermark').error.message )",
+												"type": "Expression"
+											},
+											"errorCode": "BANKING_WATERMARK_FAILED"
+										}
+									}
+								]
+							}
+						}
+					]
+				}
+			}
+		],
+		"annotations": [],
+		"lastPublishTime": "2026-11-23T09:19:30Z"
+	},
+	"type": "Microsoft.DataFactory/factories/pipelines"
+}

@@ -1,0 +1,63 @@
+{
+	"name": "bronzepipelinecomplete",
+	"properties": {
+		"activities": [
+			{
+				"name": "pl_sql_to_adls",
+				"type": "ExecutePipeline",
+				"dependsOn": [],
+				"policy": {
+					"secureInput": false
+				},
+				"userProperties": [],
+				"typeProperties": {
+					"pipeline": {
+						"referenceName": "pl_sql_to_adls",
+						"type": "PipelineReference"
+					},
+					"waitOnCompletion": true
+				}
+			},
+			{
+				"name": "Execute Pipeline1",
+				"type": "ExecutePipeline",
+				"dependsOn": [
+					{
+						"activity": "pl_sql_to_adls",
+						"dependencyConditions": [
+							"Succeeded"
+						]
+					}
+				],
+				"policy": {
+					"secureInput": false
+				},
+				"userProperties": [],
+				"typeProperties": {
+					"pipeline": {
+						"referenceName": "bronze2",
+						"type": "PipelineReference"
+					},
+					"waitOnCompletion": true,
+					"parameters": {
+						"batch_id": {
+							"value": "@activity('pl_sql_to_adls').output.pipelineReturnValue.batch_id\n",
+							"type": "Expression"
+						},
+						"expected_tables": {
+							"value": "@activity('pl_sql_to_adls').output.pipelineReturnValue.expected_tables",
+							"type": "Expression"
+						},
+						"high_watermark": {
+							"value": "@activity('pl_sql_to_adls').output.pipelineReturnValue.high_watermark",
+							"type": "Expression"
+						}
+					}
+				}
+			}
+		],
+		"annotations": [],
+		"lastPublishTime": "2026-11-24T21:45:40Z"
+	},
+	"type": "Microsoft.DataFactory/factories/pipelines"
+}

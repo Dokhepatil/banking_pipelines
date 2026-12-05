@@ -1,0 +1,16 @@
+{
+	"name": "revenueadf",
+	"properties": {
+		"trustModeClaimForMi": {
+			"value": "Disabled",
+			"editable": true,
+			"isExplicitlySet": false
+		}
+	},
+	"location": "centralindia",
+	"identity": {
+		"type": "SystemAssigned",
+		"principalId": "4aca109d-7f30-4991-b3b1-056884861459",
+		"tenantId": "55818e2c-9714-45bd-bd16-d74544c079f7"
+	}
+}
