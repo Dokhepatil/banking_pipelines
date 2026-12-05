@@ -1,0 +1,33 @@
+{
+	"$schema": "https://schema.management.azure.com/schemas/2015-01-01/deploymentParameters.json#",
+	"contentVersion": "1.0.0.0",
+	"parameters": {
+		"factoryName": {
+			"value": "revenueadf"
+		},
+		"AzureDatabricks1_accessToken": {
+			"value": ""
+		},
+		"LS_ADLS_BANKING_accountKey": {
+			"value": ""
+		},
+		"LS_SQL_BANKING_password": {
+			"value": ""
+		},
+		"AzureDatabricks1_properties_typeProperties_existingClusterId": {
+			"value": "1123-204153-vt97e55n"
+		},
+		"LS_ADLS_BANKING_properties_typeProperties_url": {
+			"value": "https://revenuesa.dfs.core.windows.net/"
+		},
+		"LS_SQL_BANKING_properties_typeProperties_server": {
+			"value": "healthserver.database.windows.net"
+		},
+		"LS_SQL_BANKING_properties_typeProperties_database": {
+			"value": "revenuedb"
+		},
+		"LS_SQL_BANKING_properties_typeProperties_userName": {
+			"value": "avd"
+		}
+	}
+}

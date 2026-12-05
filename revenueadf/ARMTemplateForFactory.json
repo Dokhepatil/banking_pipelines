@@ -1,0 +1,2368 @@
+{
+	"$schema": "http://schema.management.azure.com/schemas/2015-01-01/deploymentTemplate.json#",
+	"contentVersion": "1.0.0.0",
+	"parameters": {
+		"factoryName": {
+			"type": "string",
+			"metadata": "Data Factory name",
+			"defaultValue": "revenueadf"
+		},
+		"AzureDatabricks1_accessToken": {
+			"type": "secureString",
+			"metadata": "Secure string for 'accessToken' of 'AzureDatabricks1'"
+		},
+		"LS_ADLS_BANKING_accountKey": {
+			"type": "secureString",
+			"metadata": "Secure string for 'accountKey' of 'LS_ADLS_BANKING'"
+		},
+		"LS_SQL_BANKING_password": {
+			"type": "secureString",
+			"metadata": "Secure string for 'password' of 'LS_SQL_BANKING'"
+		},
+		"AzureDatabricks1_properties_typeProperties_existingClusterId": {
+			"type": "string",
+			"defaultValue": "1123-204153-vt97e55n"
+		},
+		"LS_ADLS_BANKING_properties_typeProperties_url": {
+			"type": "string",
+			"defaultValue": "https://revenuesa.dfs.core.windows.net/"
+		},
+		"LS_SQL_BANKING_properties_typeProperties_server": {
+			"type": "string",
+			"defaultValue": "healthserver.database.windows.net"
+		},
+		"LS_SQL_BANKING_properties_typeProperties_database": {
+			"type": "string",
+			"defaultValue": "revenuedb"
+		},
+		"LS_SQL_BANKING_properties_typeProperties_userName": {
+			"type": "string",
+			"defaultValue": "avd"
+		}
+	},
+	"variables": {
+		"factoryId": "[concat('Microsoft.DataFactory/factories/', parameters('factoryName'))]"
+	},
+	"resources": [
+		{
+			"name": "[concat(parameters('factoryName'), '/bronze2')]",
+			"type": "Microsoft.DataFactory/factories/pipelines",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"activities": [
+					{
+						"name": "LoadBronze",
+						"type": "DatabricksNotebook",
+						"dependsOn": [
+							{
+								"activity": "GetBatchDetails",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"notebookPath": "/finance/bronze_finance",
+							"baseParameters": {
+								"batch_id": {
+									"value": "@pipeline().parameters.batch_id",
+									"type": "Expression"
+								},
+								"batch_info": {
+									"value": "@string(activity('GetBatchDetails').output.value)",
+									"type": "Expression"
+								},
+								"container": "raw"
+							}
+						},
+						"linkedServiceName": {
+							"referenceName": "AzureDatabricks1",
+							"type": "LinkedServiceReference"
+						}
+					},
+					{
+						"name": "CommitBatch_copy1",
+						"type": "SqlServerStoredProcedure",
+						"dependsOn": [
+							{
+								"activity": "LoadBronze",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"storedProcedureName": "[[control_schema].[commit_batch]",
+							"storedProcedureParameters": {
+								"batch_id": {
+									"value": {
+										"value": "@pipeline().parameters.batch_id",
+										"type": "Expression"
+									},
+									"type": "String"
+								},
+								"expected_tables": {
+									"value": {
+										"value": "@length(pipeline().parameters.expected_tables)\n",
+										"type": "Expression"
+									},
+									"type": "Int32"
+								},
+								"high_watermark": {
+									"value": {
+										"value": "@pipeline().parameters.high_watermark\n",
+										"type": "Expression"
+									},
+									"type": "DateTime"
+								}
+							}
+						},
+						"linkedServiceName": {
+							"referenceName": "LS_SQL_BANKING",
+							"type": "LinkedServiceReference"
+						}
+					},
+					{
+						"name": "GetBatchDetails",
+						"type": "Lookup",
+						"dependsOn": [],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"source": {
+								"type": "AzureSqlSource",
+								"sqlReaderQuery": {
+									"value": "@concat('SELECT r.table_name, r.copied_rows, CASE WHEN c.last_success IS NULL THEN ''FULL'' ELSE c.load_mode END AS load_mode FROM control_schema.extract_runs r JOIN control_schema.source_config c ON c.table_name = r.table_name WHERE r.batch_id = ''', pipeline().parameters.batch_id, ''' ORDER BY r.table_name;')",
+									"type": "Expression"
+								},
+								"queryTimeout": "02:00:00",
+								"partitionOption": "None"
+							},
+							"dataset": {
+								"referenceName": "ds_sql_source",
+								"type": "DatasetReference",
+								"parameters": {}
+							},
+							"firstRowOnly": false
+						}
+					}
+				],
+				"policy": {
+					"elapsedTimeMetric": {}
+				},
+				"parameters": {
+					"batch_id": {
+						"type": "string",
+						"defaultValue": "@pipeline().RunId"
+					},
+					"expected_tables": {
+						"type": "string",
+						"defaultValue": "@length(activity('GetTables').output.value)"
+					},
+					"high_watermark": {
+						"type": "string",
+						"defaultValue": "@activity('GetWindow').output.firstRow.high_watermark"
+					}
+				},
+				"variables": {
+					"folder_path": {
+						"type": "String",
+						"defaultValue": "raw"
+					}
+				},
+				"annotations": [],
+				"lastPublishTime": "2026-11-24T21:45:39Z"
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/linkedServices/AzureDatabricks1')]",
+				"[concat(variables('factoryId'), '/linkedServices/LS_SQL_BANKING')]",
+				"[concat(variables('factoryId'), '/datasets/ds_sql_source')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/bronzepipelinecomplete')]",
+			"type": "Microsoft.DataFactory/factories/pipelines",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"activities": [
+					{
+						"name": "pl_sql_to_adls",
+						"type": "ExecutePipeline",
+						"dependsOn": [],
+						"policy": {
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"pipeline": {
+								"referenceName": "pl_sql_to_adls",
+								"type": "PipelineReference"
+							},
+							"waitOnCompletion": true,
+							"parameters": {}
+						}
+					},
+					{
+						"name": "Execute Pipeline1",
+						"type": "ExecutePipeline",
+						"dependsOn": [
+							{
+								"activity": "pl_sql_to_adls",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"pipeline": {
+								"referenceName": "bronze2",
+								"type": "PipelineReference"
+							},
+							"waitOnCompletion": true,
+							"parameters": {
+								"batch_id": {
+									"value": "@activity('pl_sql_to_adls').output.pipelineReturnValue.batch_id\n",
+									"type": "Expression"
+								},
+								"expected_tables": {
+									"value": "@activity('pl_sql_to_adls').output.pipelineReturnValue.expected_tables",
+									"type": "Expression"
+								},
+								"high_watermark": {
+									"value": "@activity('pl_sql_to_adls').output.pipelineReturnValue.high_watermark",
+									"type": "Expression"
+								}
+							}
+						}
+					}
+				],
+				"policy": {
+					"elapsedTimeMetric": {}
+				},
+				"annotations": [],
+				"lastPublishTime": "2026-11-24T21:45:40Z"
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/pipelines/pl_sql_to_adls')]",
+				"[concat(variables('factoryId'), '/pipelines/bronze2')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/master_pl')]",
+			"type": "Microsoft.DataFactory/factories/pipelines",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"activities": [
+					{
+						"name": "get_config",
+						"type": "Lookup",
+						"dependsOn": [],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"source": {
+								"type": "AzureSqlSource",
+								"sqlReaderQuery": "SELECT\n    config_id,\n    source_schema,\n    source_table,\n    watermark_column,\n    load_type,\n    last_watermark,\n    is_active\nFROM dbo.etl_config\nWHERE is_active = 1\nORDER BY config_id;",
+								"queryTimeout": "02:00:00",
+								"partitionOption": "None"
+							},
+							"dataset": {
+								"referenceName": "DS_SQL_BANKING",
+								"type": "DatasetReference",
+								"parameters": {}
+							},
+							"firstRowOnly": false
+						}
+					},
+					{
+						"name": "process_table",
+						"type": "ForEach",
+						"dependsOn": [
+							{
+								"activity": "get_config",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"userProperties": [],
+						"typeProperties": {
+							"items": {
+								"value": "@activity('get_config').output.value",
+								"type": "Expression"
+							},
+							"isSequential": true,
+							"activities": [
+								{
+									"name": "start_audit",
+									"type": "SqlServerStoredProcedure",
+									"dependsOn": [],
+									"policy": {
+										"timeout": "0.12:00:00",
+										"retry": 0,
+										"retryIntervalInSeconds": 30,
+										"secureOutput": false,
+										"secureInput": false
+									},
+									"userProperties": [],
+									"typeProperties": {
+										"storedProcedureName": "[[dbo].[usp_start_audit]",
+										"storedProcedureParameters": {
+											"load_type": {
+												"value": {
+													"value": "@item().load_type",
+													"type": "Expression"
+												},
+												"type": "String"
+											},
+											"old_watermark": {
+												"value": {
+													"value": "@if(\n    empty(item().last_watermark),\n    '1900-01-01T00:00:00',\n    item().last_watermark\n)",
+													"type": "Expression"
+												},
+												"type": "DateTime"
+											},
+											"pipeline_run_id": {
+												"value": {
+													"value": "@pipeline().RunId",
+													"type": "Expression"
+												},
+												"type": "String"
+											},
+											"source_table": {
+												"value": {
+													"value": "@item().source_table",
+													"type": "Expression"
+												},
+												"type": "String"
+											}
+										}
+									},
+									"linkedServiceName": {
+										"referenceName": "LS_SQL_BANKING",
+										"type": "LinkedServiceReference"
+									}
+								},
+								{
+									"name": "has_watermark",
+									"description": "",
+									"type": "IfCondition",
+									"dependsOn": [
+										{
+											"activity": "start_audit",
+											"dependencyConditions": [
+												"Succeeded"
+											]
+										}
+									],
+									"userProperties": [],
+									"typeProperties": {
+										"expression": {
+											"value": "@not(empty(item().watermark_column))",
+											"type": "Expression"
+										},
+										"ifFalseActivities": [
+											{
+												"name": "sql_to_adls_full",
+												"type": "Copy",
+												"dependsOn": [],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"source": {
+														"type": "AzureSqlSource",
+														"sqlReaderQuery": {
+															"value": "@concat(\n    'SELECT * FROM [',\n    item().source_schema,\n    '].[',\n    item().source_table,\n    ']'\n)",
+															"type": "Expression"
+														},
+														"queryTimeout": "02:00:00",
+														"partitionOption": "None"
+													},
+													"sink": {
+														"type": "ParquetSink",
+														"storeSettings": {
+															"type": "AzureBlobFSWriteSettings",
+															"copyBehavior": "PreserveHierarchy"
+														},
+														"formatSettings": {
+															"type": "ParquetWriteSettings"
+														}
+													},
+													"enableStaging": false,
+													"translator": {
+														"type": "TabularTranslator",
+														"typeConversion": true,
+														"typeConversionSettings": {
+															"allowDataTruncation": true,
+															"treatBooleanAsNumber": false
+														}
+													}
+												},
+												"inputs": [
+													{
+														"referenceName": "DS_SQL_BANKING",
+														"type": "DatasetReference",
+														"parameters": {}
+													}
+												],
+												"outputs": [
+													{
+														"referenceName": "DS_ADLS_BANKING",
+														"type": "DatasetReference",
+														"parameters": {
+															"folderPath": "@concat(     item().source_table,     '/load_date=',     formatDateTime(utcNow(),'yyyy-MM-dd'),     '/run_id=',     pipeline().RunId )",
+															"fileName": "@concat(item().source_table,'.parquet')"
+														}
+													}
+												]
+											},
+											{
+												"name": "finish_audit_success_full",
+												"type": "SqlServerStoredProcedure",
+												"dependsOn": [
+													{
+														"activity": "sql_to_adls_full",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"storedProcedureName": "[[dbo].[usp_finish_audit]",
+													"storedProcedureParameters": {
+														"error_message": {
+															"value": null,
+															"type": "String"
+														},
+														"new_watermark": {
+															"value": null,
+															"type": "DateTime"
+														},
+														"pipeline_run_id": {
+															"value": {
+																"value": "@pipeline().RunId",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"rows_copied": {
+															"value": {
+																"value": "@activity('sql_to_adls_full').output.rowsCopied",
+																"type": "Expression"
+															},
+															"type": "Int64"
+														},
+														"source_table": {
+															"value": {
+																"value": "@item().source_table",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"status": {
+															"value": "SUCCESS",
+															"type": "String"
+														}
+													}
+												},
+												"linkedServiceName": {
+													"referenceName": "LS_SQL_BANKING",
+													"type": "LinkedServiceReference"
+												}
+											},
+											{
+												"name": "audit_failed_full",
+												"type": "SqlServerStoredProcedure",
+												"dependsOn": [
+													{
+														"activity": "sql_to_adls_full",
+														"dependencyConditions": [
+															"Failed"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"storedProcedureName": "[[dbo].[usp_finish_audit]",
+													"storedProcedureParameters": {
+														"error_message": {
+															"value": {
+																"value": "@activity('sql_to_adls_full').error.message",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"new_watermark": {
+															"value": null,
+															"type": "DateTime"
+														},
+														"pipeline_run_id": {
+															"value": {
+																"value": "@pipeline().RunId",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"rows_copied": {
+															"value": null,
+															"type": "Int64"
+														},
+														"source_table": {
+															"value": {
+																"value": "@item().source_table",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"status": {
+															"value": "FAILED",
+															"type": "String"
+														}
+													}
+												},
+												"linkedServiceName": {
+													"referenceName": "LS_SQL_BANKING",
+													"type": "LinkedServiceReference"
+												}
+											},
+											{
+												"name": "Fail_full_copy",
+												"type": "Fail",
+												"dependsOn": [
+													{
+														"activity": "audit_failed_full",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"userProperties": [],
+												"typeProperties": {
+													"message": {
+														"value": "@concat(     'Full load failed for table: ',     item().source_table,     '. Error: ',     activity('sql_to_adls_full').error.message )",
+														"type": "Expression"
+													},
+													"errorCode": "BANKING_FULL_COPY_FAILED"
+												}
+											}
+										],
+										"ifTrueActivities": [
+											{
+												"name": "get_max_watermark",
+												"type": "Lookup",
+												"dependsOn": [],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"source": {
+														"type": "AzureSqlSource",
+														"sqlReaderQuery": {
+															"value": "@concat(\n    'SELECT ISNULL(CONVERT(varchar(19), MAX([',\n    item().watermark_column,\n    ']), 120), ''1900-01-01 00:00:00'') AS max_watermark FROM [',\n    item().source_schema,\n    '].[',\n    item().source_table,\n    ']'\n)\n\n",
+															"type": "Expression"
+														},
+														"queryTimeout": "02:00:00",
+														"partitionOption": "None"
+													},
+													"dataset": {
+														"referenceName": "DS_SQL_BANKING",
+														"type": "DatasetReference",
+														"parameters": {}
+													},
+													"firstRowOnly": true
+												}
+											},
+											{
+												"name": "sql_to_adls_incremental",
+												"type": "Copy",
+												"dependsOn": [
+													{
+														"activity": "get_max_watermark",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"source": {
+														"type": "AzureSqlSource",
+														"sqlReaderQuery": {
+															"value": "@concat(\n    'SELECT * FROM [',\n    item().source_schema,\n    '].[',\n    item().source_table,\n    '] WHERE [',\n    item().watermark_column,\n    '] <= ''',\n    string(activity('get_max_watermark').output.firstRow.max_watermark),\n    '''',\n    if(\n        equals(item().load_type,'INCREMENTAL'),\n        concat(\n            ' AND [',\n            item().watermark_column,\n            '] > ''',\n            string(item().last_watermark),\n            ''''\n        ),\n        ''\n    )\n)",
+															"type": "Expression"
+														},
+														"queryTimeout": "02:00:00",
+														"partitionOption": "None"
+													},
+													"sink": {
+														"type": "ParquetSink",
+														"storeSettings": {
+															"type": "AzureBlobFSWriteSettings",
+															"copyBehavior": "PreserveHierarchy"
+														},
+														"formatSettings": {
+															"type": "ParquetWriteSettings"
+														}
+													},
+													"enableStaging": false,
+													"translator": {
+														"type": "TabularTranslator",
+														"typeConversion": true,
+														"typeConversionSettings": {
+															"allowDataTruncation": true,
+															"treatBooleanAsNumber": false
+														}
+													}
+												},
+												"inputs": [
+													{
+														"referenceName": "DS_SQL_BANKING",
+														"type": "DatasetReference",
+														"parameters": {}
+													}
+												],
+												"outputs": [
+													{
+														"referenceName": "DS_ADLS_BANKING",
+														"type": "DatasetReference",
+														"parameters": {
+															"folderPath": "@concat(     item().source_table,     '/load_date=',     formatDateTime(utcNow(),'yyyy-MM-dd'),     '/run_id=',     pipeline().RunId )",
+															"fileName": "@concat(item().source_table,'.parquet')"
+														}
+													}
+												]
+											},
+											{
+												"name": "update_watermark",
+												"type": "SqlServerStoredProcedure",
+												"dependsOn": [
+													{
+														"activity": "sql_to_adls_incremental",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"storedProcedureName": "[[dbo].[usp_update_watermark]",
+													"storedProcedureParameters": {
+														"new_watermark": {
+															"value": {
+																"value": "@activity('get_max_watermark').output.firstRow.max_watermark",
+																"type": "Expression"
+															},
+															"type": "DateTime"
+														},
+														"source_table": {
+															"value": {
+																"value": "@item().source_table",
+																"type": "Expression"
+															},
+															"type": "String"
+														}
+													}
+												},
+												"linkedServiceName": {
+													"referenceName": "LS_SQL_BANKING",
+													"type": "LinkedServiceReference"
+												}
+											},
+											{
+												"name": "finish_audit_success",
+												"type": "SqlServerStoredProcedure",
+												"dependsOn": [
+													{
+														"activity": "update_watermark",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"storedProcedureName": "[[dbo].[usp_finish_audit]",
+													"storedProcedureParameters": {
+														"error_message": {
+															"value": null,
+															"type": "String"
+														},
+														"new_watermark": {
+															"value": {
+																"value": "@activity('get_max_watermark').output.firstRow.max_watermark",
+																"type": "Expression"
+															},
+															"type": "DateTime"
+														},
+														"pipeline_run_id": {
+															"value": {
+																"value": "@pipeline().RunId",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"rows_copied": {
+															"value": {
+																"value": "@activity('sql_to_adls_incremental').output.rowsCopied",
+																"type": "Expression"
+															},
+															"type": "Int64"
+														},
+														"source_table": {
+															"value": {
+																"value": "@item().source_table",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"status": {
+															"value": "SUCCESS",
+															"type": "String"
+														}
+													}
+												},
+												"linkedServiceName": {
+													"referenceName": "LS_SQL_BANKING",
+													"type": "LinkedServiceReference"
+												}
+											},
+											{
+												"name": "finish_audit_fail",
+												"type": "SqlServerStoredProcedure",
+												"dependsOn": [
+													{
+														"activity": "sql_to_adls_incremental",
+														"dependencyConditions": [
+															"Failed"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"storedProcedureName": "[[dbo].[usp_finish_audit]",
+													"storedProcedureParameters": {
+														"error_message": {
+															"value": {
+																"value": "@activity('sql_to_adls_incremental').error.message",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"new_watermark": {
+															"value": null,
+															"type": "DateTime"
+														},
+														"pipeline_run_id": {
+															"value": {
+																"value": "@pipeline().RunId",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"rows_copied": {
+															"value": null,
+															"type": "Int64"
+														},
+														"source_table": {
+															"value": {
+																"value": "@item().source_table",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"status": {
+															"value": "FAILED",
+															"type": "String"
+														}
+													}
+												},
+												"linkedServiceName": {
+													"referenceName": "LS_SQL_BANKING",
+													"type": "LinkedServiceReference"
+												}
+											},
+											{
+												"name": "audit_failed_watermark",
+												"type": "SqlServerStoredProcedure",
+												"dependsOn": [
+													{
+														"activity": "update_watermark",
+														"dependencyConditions": [
+															"Failed"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"storedProcedureName": "[[dbo].[usp_finish_audit]",
+													"storedProcedureParameters": {
+														"error_message": {
+															"value": {
+																"value": "@activity('update_watermark').error.message",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"new_watermark": {
+															"value": null,
+															"type": "DateTime"
+														},
+														"pipeline_run_id": {
+															"value": {
+																"value": "@pipeline().RunId",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"rows_copied": {
+															"value": null,
+															"type": "Int64"
+														},
+														"source_table": {
+															"value": {
+																"value": "@item().source_table",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"status": {
+															"value": "FAILED",
+															"type": "String"
+														}
+													}
+												},
+												"linkedServiceName": {
+													"referenceName": "LS_SQL_BANKING",
+													"type": "LinkedServiceReference"
+												}
+											},
+											{
+												"name": "audit_failed_lookup",
+												"type": "SqlServerStoredProcedure",
+												"dependsOn": [
+													{
+														"activity": "get_max_watermark",
+														"dependencyConditions": [
+															"Failed"
+														]
+													}
+												],
+												"policy": {
+													"timeout": "0.12:00:00",
+													"retry": 0,
+													"retryIntervalInSeconds": 30,
+													"secureOutput": false,
+													"secureInput": false
+												},
+												"userProperties": [],
+												"typeProperties": {
+													"storedProcedureName": "[[dbo].[usp_finish_audit]",
+													"storedProcedureParameters": {
+														"error_message": {
+															"value": {
+																"value": "@activity('get_max_watermark').error.message",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"new_watermark": {
+															"value": null,
+															"type": "DateTime"
+														},
+														"pipeline_run_id": {
+															"value": {
+																"value": "@pipeline().RunId",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"rows_copied": {
+															"value": null,
+															"type": "Int64"
+														},
+														"source_table": {
+															"value": {
+																"value": "@item().source_table",
+																"type": "Expression"
+															},
+															"type": "String"
+														},
+														"status": {
+															"value": "FAILED",
+															"type": "String"
+														}
+													}
+												},
+												"linkedServiceName": {
+													"referenceName": "LS_SQL_BANKING",
+													"type": "LinkedServiceReference"
+												}
+											},
+											{
+												"name": "fail_lookup",
+												"type": "Fail",
+												"dependsOn": [
+													{
+														"activity": "audit_failed_lookup",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"userProperties": [],
+												"typeProperties": {
+													"message": {
+														"value": "@concat(     'Maximum watermark lookup failed for table: ',     item().source_table,     '. Error: ',     activity('get_max_watermark').error.message )",
+														"type": "Expression"
+													},
+													"errorCode": "BANKING_LOOKUP_FAILED"
+												}
+											},
+											{
+												"name": "fail_copy",
+												"type": "Fail",
+												"dependsOn": [
+													{
+														"activity": "finish_audit_fail",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"userProperties": [],
+												"typeProperties": {
+													"message": {
+														"value": "@concat(     'Data copy failed for table: ',     \n                     item().source_table,     \n             '. Error: ',     \n                    activity('sql_to_adls_incremental').error.message )",
+														"type": "Expression"
+													},
+													"errorCode": "BANKING_COPY_FAILED"
+												}
+											},
+											{
+												"name": "fail_watermark_update",
+												"type": "Fail",
+												"dependsOn": [
+													{
+														"activity": "audit_failed_watermark",
+														"dependencyConditions": [
+															"Succeeded"
+														]
+													}
+												],
+												"userProperties": [],
+												"typeProperties": {
+													"message": {
+														"value": "@concat(     'Watermark update failed for table: ',     item().source_table,     '. Error: ',     activity('update_watermark').error.message )",
+														"type": "Expression"
+													},
+													"errorCode": "BANKING_WATERMARK_FAILED"
+												}
+											}
+										]
+									}
+								}
+							]
+						}
+					}
+				],
+				"policy": {
+					"elapsedTimeMetric": {}
+				},
+				"annotations": [],
+				"lastPublishTime": "2026-11-23T09:19:30Z"
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/datasets/DS_SQL_BANKING')]",
+				"[concat(variables('factoryId'), '/linkedServices/LS_SQL_BANKING')]",
+				"[concat(variables('factoryId'), '/datasets/DS_ADLS_BANKING')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/pl_sql_to_adls')]",
+			"type": "Microsoft.DataFactory/factories/pipelines",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"description": "Six-table raw SQL extraction. Checkpoints advance together after\nevery table copy and audit succeeds.",
+				"activities": [
+					{
+						"name": "GetWindow",
+						"type": "Lookup",
+						"dependsOn": [],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"source": {
+								"type": "AzureSqlSource",
+								"sqlReaderQuery": "SELECT CONVERT(varchar(19), SYSUTCDATETIME(),\n126) AS high_watermark;",
+								"queryTimeout": "02:00:00",
+								"partitionOption": "None"
+							},
+							"dataset": {
+								"referenceName": "ds_sql_source",
+								"type": "DatasetReference",
+								"parameters": {}
+							}
+						}
+					},
+					{
+						"name": "GetTables",
+						"type": "Lookup",
+						"dependsOn": [
+							{
+								"activity": "GetWindow",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"source": {
+								"type": "AzureSqlSource",
+								"sqlReaderQuery": "SELECT table_name, load_mode,\nCONVERT(varchar(19), COALESCE(last_success, CONVERT(datetime2(0),'1900-01-01',126)),126)\nAS last_success FROM control_schema.source_config ORDER BY table_name;",
+								"queryTimeout": "02:00:00",
+								"partitionOption": "None"
+							},
+							"dataset": {
+								"referenceName": "ds_sql_source",
+								"type": "DatasetReference",
+								"parameters": {}
+							},
+							"firstRowOnly": false
+						}
+					},
+					{
+						"name": "CopyTables",
+						"type": "ForEach",
+						"dependsOn": [
+							{
+								"activity": "GetTables",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"userProperties": [],
+						"typeProperties": {
+							"items": {
+								"value": "@activity('GetTables').output.value",
+								"type": "Expression"
+							},
+							"isSequential": true,
+							"activities": [
+								{
+									"name": "CopySource",
+									"type": "Copy",
+									"dependsOn": [],
+									"policy": {
+										"timeout": "0.12:00:00",
+										"retry": 0,
+										"retryIntervalInSeconds": 30,
+										"secureOutput": false,
+										"secureInput": false
+									},
+									"userProperties": [],
+									"typeProperties": {
+										"source": {
+											"type": "AzureSqlSource",
+											"sqlReaderQuery": {
+												"value": "@if(\n equals(item().load_mode, 'FULL'),\n concat(\n 'SELECT * FROM dbo.[', item().table_name, ']'\n ),\n concat(\n 'SELECT * FROM dbo.[', item().table_name, '] ',\n 'WHERE updated_at >= CONVERT(datetime2(0),''', item().last_success, ''',126) ',\n 'AND updated_at <= CONVERT(datetime2(0),''',\nactivity('GetWindow').output.firstRow.high_watermark, ''',126)'\n )\n)\n",
+												"type": "Expression"
+											},
+											"queryTimeout": "02:00:00",
+											"partitionOption": "None"
+										},
+										"sink": {
+											"type": "ParquetSink",
+											"storeSettings": {
+												"type": "AzureBlobFSWriteSettings",
+												"copyBehavior": "PreserveHierarchy"
+											},
+											"formatSettings": {
+												"type": "ParquetWriteSettings"
+											}
+										},
+										"enableStaging": false,
+										"translator": {
+											"type": "TabularTranslator",
+											"typeConversion": true,
+											"typeConversionSettings": {
+												"allowDataTruncation": true,
+												"treatBooleanAsNumber": false
+											}
+										}
+									},
+									"inputs": [
+										{
+											"referenceName": "ds_sql_source",
+											"type": "DatasetReference",
+											"parameters": {}
+										}
+									],
+									"outputs": [
+										{
+											"referenceName": "ds_adls_parquet",
+											"type": "DatasetReference",
+											"parameters": {
+												"folderpath": {
+													"value": "@concat(     item().table_name,     '/load_date=',     formatDateTime(utcNow(),'yyyy-MM-dd'),     '/run_id=',     pipeline().RunId )",
+													"type": "Expression"
+												},
+												"tablename": {
+													"value": "@concat(item().table_name,'.parquet')",
+													"type": "Expression"
+												}
+											}
+										}
+									]
+								},
+								{
+									"name": "RecordExtract",
+									"type": "SqlServerStoredProcedure",
+									"dependsOn": [
+										{
+											"activity": "CopySource",
+											"dependencyConditions": [
+												"Succeeded"
+											]
+										}
+									],
+									"policy": {
+										"timeout": "0.12:00:00",
+										"retry": 0,
+										"retryIntervalInSeconds": 30,
+										"secureOutput": false,
+										"secureInput": false
+									},
+									"userProperties": [],
+									"typeProperties": {
+										"storedProcedureName": "[[control_schema].[record_extract]",
+										"storedProcedureParameters": {
+											"batch_id": {
+												"value": {
+													"value": "@pipeline().RunId",
+													"type": "Expression"
+												},
+												"type": "String"
+											},
+											"copied_rows": {
+												"value": {
+													"value": "@activity('CopySource').output.rowsCopied",
+													"type": "Expression"
+												},
+												"type": "Int64"
+											},
+											"read_rows": {
+												"value": {
+													"value": "@activity('CopySource').output.rowsRead",
+													"type": "Expression"
+												},
+												"type": "Int64"
+											},
+											"table_name": {
+												"value": {
+													"value": "@item().table_name",
+													"type": "Expression"
+												},
+												"type": "String"
+											}
+										}
+									},
+									"linkedServiceName": {
+										"referenceName": "LS_SQL_BANKING",
+										"type": "LinkedServiceReference"
+									}
+								}
+							]
+						}
+					},
+					{
+						"name": "CommitBatch",
+						"type": "SqlServerStoredProcedure",
+						"dependsOn": [
+							{
+								"activity": "CopyTables",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"storedProcedureName": "[[control_schema].[commit_batch]",
+							"storedProcedureParameters": {
+								"batch_id": {
+									"value": {
+										"value": "@pipeline().RunId",
+										"type": "Expression"
+									},
+									"type": "String"
+								},
+								"expected_tables": {
+									"value": {
+										"value": "@length(activity('GetTables').output.value)",
+										"type": "Expression"
+									},
+									"type": "Int32"
+								},
+								"high_watermark": {
+									"value": {
+										"value": "@activity('GetWindow').output.firstRow.high_watermark",
+										"type": "Expression"
+									},
+									"type": "DateTime"
+								}
+							}
+						},
+						"linkedServiceName": {
+							"referenceName": "LS_SQL_BANKING",
+							"type": "LinkedServiceReference"
+						}
+					},
+					{
+						"name": "Set variable1",
+						"type": "SetVariable",
+						"dependsOn": [
+							{
+								"activity": "CommitBatch",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"variableName": "pipelineReturnValue",
+							"value": [
+								{
+									"key": "batch_id",
+									"value": {
+										"type": "String"
+									}
+								},
+								{
+									"key": "expected_tables",
+									"value": {
+										"type": "String"
+									}
+								},
+								{
+									"key": "high_watermark",
+									"value": {
+										"type": "String"
+									}
+								}
+							],
+							"setSystemVariable": true
+						}
+					}
+				],
+				"policy": {
+					"elapsedTimeMetric": {}
+				},
+				"annotations": [],
+				"lastPublishTime": "2026-11-24T21:45:39Z"
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/datasets/ds_sql_source')]",
+				"[concat(variables('factoryId'), '/linkedServices/LS_SQL_BANKING')]",
+				"[concat(variables('factoryId'), '/datasets/ds_adls_parquet')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/sorce_adls_to_bronze')]",
+			"type": "Microsoft.DataFactory/factories/pipelines",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"activities": [
+					{
+						"name": "GetWindow",
+						"type": "Lookup",
+						"dependsOn": [],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"source": {
+								"type": "AzureSqlSource",
+								"sqlReaderQuery": "SELECT CONVERT(varchar(19), SYSUTCDATETIME(),\n126) AS high_watermark;",
+								"queryTimeout": "02:00:00",
+								"partitionOption": "None"
+							},
+							"dataset": {
+								"referenceName": "ds_sql_source",
+								"type": "DatasetReference",
+								"parameters": {}
+							},
+							"firstRowOnly": true
+						}
+					},
+					{
+						"name": "GetTables",
+						"type": "Lookup",
+						"dependsOn": [
+							{
+								"activity": "GetWindow",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"source": {
+								"type": "AzureSqlSource",
+								"sqlReaderQuery": "SELECT table_name, load_mode,\nCONVERT(varchar(19), COALESCE(last_success, CONVERT(datetime2(0),'1900-01-01',126)),126)\nAS last_success FROM control_schema.source_config ORDER BY table_name;",
+								"queryTimeout": "02:00:00",
+								"partitionOption": "None"
+							},
+							"dataset": {
+								"referenceName": "ds_sql_source",
+								"type": "DatasetReference",
+								"parameters": {}
+							},
+							"firstRowOnly": false
+						}
+					},
+					{
+						"name": "CopyTables",
+						"type": "ForEach",
+						"dependsOn": [
+							{
+								"activity": "GetTables",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"userProperties": [],
+						"typeProperties": {
+							"items": {
+								"value": "@activity('GetTables').output.value",
+								"type": "Expression"
+							},
+							"isSequential": true,
+							"activities": [
+								{
+									"name": "CopySource",
+									"type": "Copy",
+									"dependsOn": [],
+									"policy": {
+										"timeout": "0.12:00:00",
+										"retry": 0,
+										"retryIntervalInSeconds": 30,
+										"secureOutput": false,
+										"secureInput": false
+									},
+									"userProperties": [],
+									"typeProperties": {
+										"source": {
+											"type": "AzureSqlSource",
+											"sqlReaderQuery": {
+												"value": "@if(\n equals(item().load_mode, 'FULL'),\n concat(\n 'SELECT * FROM dbo.[', item().table_name, ']'\n ),\n concat(\n 'SELECT * FROM dbo.[', item().table_name, '] ',\n 'WHERE updated_at >= CONVERT(datetime2(0),''', item().last_success, ''',126) ',\n 'AND updated_at <= CONVERT(datetime2(0),''',\nactivity('GetWindow').output.firstRow.high_watermark, ''',126)'\n )\n)\n",
+												"type": "Expression"
+											},
+											"queryTimeout": "02:00:00",
+											"partitionOption": "None"
+										},
+										"sink": {
+											"type": "ParquetSink",
+											"storeSettings": {
+												"type": "AzureBlobFSWriteSettings",
+												"copyBehavior": "PreserveHierarchy"
+											},
+											"formatSettings": {
+												"type": "ParquetWriteSettings"
+											}
+										},
+										"enableStaging": false,
+										"translator": {
+											"type": "TabularTranslator",
+											"typeConversion": true,
+											"typeConversionSettings": {
+												"allowDataTruncation": true,
+												"treatBooleanAsNumber": false
+											}
+										}
+									},
+									"inputs": [
+										{
+											"referenceName": "ds_sql_source",
+											"type": "DatasetReference",
+											"parameters": {}
+										}
+									],
+									"outputs": [
+										{
+											"referenceName": "ds_adls_parquet",
+											"type": "DatasetReference",
+											"parameters": {
+												"folderpath": {
+													"value": "@concat(pipeline().RunId, '/', item().table_name)\n",
+													"type": "Expression"
+												},
+												"tablename": {
+													"value": "@concat(item().table_name,'.parquet')",
+													"type": "Expression"
+												}
+											}
+										}
+									]
+								},
+								{
+									"name": "RecordExtract",
+									"type": "SqlServerStoredProcedure",
+									"dependsOn": [
+										{
+											"activity": "CopySource",
+											"dependencyConditions": [
+												"Succeeded"
+											]
+										}
+									],
+									"policy": {
+										"timeout": "0.12:00:00",
+										"retry": 0,
+										"retryIntervalInSeconds": 30,
+										"secureOutput": false,
+										"secureInput": false
+									},
+									"userProperties": [],
+									"typeProperties": {
+										"storedProcedureName": "[[control_schema].[record_extract]",
+										"storedProcedureParameters": {
+											"batch_id": {
+												"value": {
+													"value": "@pipeline().RunId",
+													"type": "Expression"
+												},
+												"type": "String"
+											},
+											"copied_rows ": {
+												"value": {
+													"value": "@activity('CopySource').output.rowsCopied",
+													"type": "Expression"
+												},
+												"type": "Int64"
+											},
+											"read_rows": {
+												"value": {
+													"value": "@activity('CopySource').output.rowsRead",
+													"type": "Expression"
+												},
+												"type": "Int64"
+											},
+											"table_name": {
+												"value": {
+													"value": "@item().table_name",
+													"type": "Expression"
+												},
+												"type": "String"
+											}
+										}
+									},
+									"linkedServiceName": {
+										"referenceName": "LS_SQL_BANKING",
+										"type": "LinkedServiceReference"
+									}
+								}
+							]
+						}
+					},
+					{
+						"name": "CommitBatch",
+						"type": "SqlServerStoredProcedure",
+						"dependsOn": [
+							{
+								"activity": "LoadBronze",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"storedProcedureName": "[[control_schema].[commit_batch]",
+							"storedProcedureParameters": {
+								"batch_id": {
+									"value": {
+										"value": "@pipeline().RunId",
+										"type": "Expression"
+									},
+									"type": "String"
+								},
+								"expected_tables": {
+									"value": {
+										"value": "@length(activity('GetTables').output.value)",
+										"type": "Expression"
+									},
+									"type": "Int32"
+								},
+								"high_watermark": {
+									"value": {
+										"value": "@activity('GetWindow').output.firstRow.high_watermark",
+										"type": "Expression"
+									},
+									"type": "DateTime"
+								}
+							}
+						},
+						"linkedServiceName": {
+							"referenceName": "LS_SQL_BANKING",
+							"type": "LinkedServiceReference"
+						}
+					},
+					{
+						"name": "GetBatchDetails",
+						"type": "Lookup",
+						"dependsOn": [
+							{
+								"activity": "CopyTables",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"source": {
+								"type": "AzureSqlSource",
+								"sqlReaderQuery": {
+									"value": "@concat('SELECT r.table_name, r.copied_rows, CASE WHEN c.last_success IS NULL THEN ''FULL'' ELSE c.load_mode END AS load_mode FROM control_schema.extract_runs r JOIN control_schema.source_config c ON c.table_name = r.table_name WHERE r.batch_id = ''', pipeline().RunId, ''' ORDER BY r.table_name;')\n",
+									"type": "Expression"
+								},
+								"queryTimeout": "02:00:00",
+								"partitionOption": "None"
+							},
+							"dataset": {
+								"referenceName": "ds_sql_source",
+								"type": "DatasetReference",
+								"parameters": {}
+							},
+							"firstRowOnly": false
+						}
+					},
+					{
+						"name": "LoadBronze",
+						"type": "DatabricksNotebook",
+						"dependsOn": [
+							{
+								"activity": "GetBatchDetails",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"notebookPath": "/finance/bronze_finance",
+							"baseParameters": {
+								"batch_id": {
+									"value": "@pipeline().RunId",
+									"type": "Expression"
+								},
+								"batch_info": {
+									"value": "@string(activity('GetBatchDetails').output.value)",
+									"type": "Expression"
+								},
+								"container": {
+									"value": "@pipeline().parameters.pContainer",
+									"type": "Expression"
+								}
+							}
+						},
+						"linkedServiceName": {
+							"referenceName": "AzureDatabricks1",
+							"type": "LinkedServiceReference"
+						}
+					}
+				],
+				"concurrency": 1,
+				"policy": {
+					"elapsedTimeMetric": {}
+				},
+				"parameters": {
+					"pContainer": {
+						"type": "string",
+						"defaultValue": "raw"
+					}
+				},
+				"variables": {
+					"folder_path": {
+						"type": "String",
+						"defaultValue": "raw"
+					}
+				},
+				"annotations": [],
+				"lastPublishTime": "2026-11-24T15:35:37Z"
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/datasets/ds_sql_source')]",
+				"[concat(variables('factoryId'), '/linkedServices/LS_SQL_BANKING')]",
+				"[concat(variables('factoryId'), '/linkedServices/AzureDatabricks1')]",
+				"[concat(variables('factoryId'), '/datasets/ds_adls_parquet')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/sorce_adls_to_bronze_to_silver')]",
+			"type": "Microsoft.DataFactory/factories/pipelines",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"activities": [
+					{
+						"name": "GetWindow",
+						"type": "Lookup",
+						"dependsOn": [],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"source": {
+								"type": "AzureSqlSource",
+								"sqlReaderQuery": "SELECT CONVERT(varchar(19), SYSUTCDATETIME(),\n126) AS high_watermark;",
+								"queryTimeout": "02:00:00",
+								"partitionOption": "None"
+							},
+							"dataset": {
+								"referenceName": "ds_sql_source",
+								"type": "DatasetReference",
+								"parameters": {}
+							},
+							"firstRowOnly": true
+						}
+					},
+					{
+						"name": "GetTables",
+						"type": "Lookup",
+						"dependsOn": [
+							{
+								"activity": "GetWindow",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"source": {
+								"type": "AzureSqlSource",
+								"sqlReaderQuery": "SELECT table_name, load_mode,\nCONVERT(varchar(19), COALESCE(last_success, CONVERT(datetime2(0),'1900-01-01',126)),126)\nAS last_success FROM control_schema.source_config ORDER BY table_name;",
+								"queryTimeout": "02:00:00",
+								"partitionOption": "None"
+							},
+							"dataset": {
+								"referenceName": "ds_sql_source",
+								"type": "DatasetReference",
+								"parameters": {}
+							},
+							"firstRowOnly": false
+						}
+					},
+					{
+						"name": "CopyTables",
+						"type": "ForEach",
+						"dependsOn": [
+							{
+								"activity": "GetTables",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"userProperties": [],
+						"typeProperties": {
+							"items": {
+								"value": "@activity('GetTables').output.value",
+								"type": "Expression"
+							},
+							"isSequential": true,
+							"activities": [
+								{
+									"name": "CopySource",
+									"type": "Copy",
+									"dependsOn": [],
+									"policy": {
+										"timeout": "0.12:00:00",
+										"retry": 0,
+										"retryIntervalInSeconds": 30,
+										"secureOutput": false,
+										"secureInput": false
+									},
+									"userProperties": [],
+									"typeProperties": {
+										"source": {
+											"type": "AzureSqlSource",
+											"sqlReaderQuery": {
+												"value": "@if(\n equals(item().load_mode, 'FULL'),\n concat(\n 'SELECT * FROM dbo.[', item().table_name, ']'\n ),\n concat(\n 'SELECT * FROM dbo.[', item().table_name, '] ',\n 'WHERE updated_at >= CONVERT(datetime2(0),''', item().last_success, ''',126) ',\n 'AND updated_at <= CONVERT(datetime2(0),''',\nactivity('GetWindow').output.firstRow.high_watermark, ''',126)'\n )\n)\n",
+												"type": "Expression"
+											},
+											"queryTimeout": "02:00:00",
+											"partitionOption": "None"
+										},
+										"sink": {
+											"type": "ParquetSink",
+											"storeSettings": {
+												"type": "AzureBlobFSWriteSettings",
+												"copyBehavior": "PreserveHierarchy"
+											},
+											"formatSettings": {
+												"type": "ParquetWriteSettings"
+											}
+										},
+										"enableStaging": false,
+										"translator": {
+											"type": "TabularTranslator",
+											"typeConversion": true,
+											"typeConversionSettings": {
+												"allowDataTruncation": true,
+												"treatBooleanAsNumber": false
+											}
+										}
+									},
+									"inputs": [
+										{
+											"referenceName": "ds_sql_source",
+											"type": "DatasetReference",
+											"parameters": {}
+										}
+									],
+									"outputs": [
+										{
+											"referenceName": "ds_adls_parquet",
+											"type": "DatasetReference",
+											"parameters": {
+												"folderpath": {
+													"value": "@concat(pipeline().RunId, '/', item().table_name)\n",
+													"type": "Expression"
+												},
+												"tablename": {
+													"value": "@concat(item().table_name,'.parquet')",
+													"type": "Expression"
+												}
+											}
+										}
+									]
+								},
+								{
+									"name": "RecordExtract",
+									"type": "SqlServerStoredProcedure",
+									"dependsOn": [
+										{
+											"activity": "CopySource",
+											"dependencyConditions": [
+												"Succeeded"
+											]
+										}
+									],
+									"policy": {
+										"timeout": "0.12:00:00",
+										"retry": 0,
+										"retryIntervalInSeconds": 30,
+										"secureOutput": false,
+										"secureInput": false
+									},
+									"userProperties": [],
+									"typeProperties": {
+										"storedProcedureName": "[[control_schema].[record_extract]",
+										"storedProcedureParameters": {
+											"batch_id": {
+												"value": {
+													"value": "@pipeline().RunId",
+													"type": "Expression"
+												},
+												"type": "String"
+											},
+											"copied_rows ": {
+												"value": {
+													"value": "@activity('CopySource').output.rowsCopied",
+													"type": "Expression"
+												},
+												"type": "Int64"
+											},
+											"read_rows": {
+												"value": {
+													"value": "@activity('CopySource').output.rowsRead",
+													"type": "Expression"
+												},
+												"type": "Int64"
+											},
+											"table_name": {
+												"value": {
+													"value": "@item().table_name",
+													"type": "Expression"
+												},
+												"type": "String"
+											}
+										}
+									},
+									"linkedServiceName": {
+										"referenceName": "LS_SQL_BANKING",
+										"type": "LinkedServiceReference"
+									}
+								}
+							]
+						}
+					},
+					{
+						"name": "CommitBatch",
+						"type": "SqlServerStoredProcedure",
+						"dependsOn": [
+							{
+								"activity": "LoadSilver",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"storedProcedureName": "[[control_schema].[commit_batch]",
+							"storedProcedureParameters": {
+								"batch_id": {
+									"value": {
+										"value": "@pipeline().RunId",
+										"type": "Expression"
+									},
+									"type": "String"
+								},
+								"expected_tables": {
+									"value": {
+										"value": "@length(activity('GetTables').output.value)",
+										"type": "Expression"
+									},
+									"type": "Int32"
+								},
+								"high_watermark": {
+									"value": {
+										"value": "@activity('GetWindow').output.firstRow.high_watermark",
+										"type": "Expression"
+									},
+									"type": "DateTime"
+								}
+							}
+						},
+						"linkedServiceName": {
+							"referenceName": "LS_SQL_BANKING",
+							"type": "LinkedServiceReference"
+						}
+					},
+					{
+						"name": "GetBatchDetails",
+						"type": "Lookup",
+						"dependsOn": [
+							{
+								"activity": "CopyTables",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"source": {
+								"type": "AzureSqlSource",
+								"sqlReaderQuery": {
+									"value": "@concat('SELECT r.table_name, r.copied_rows, CASE WHEN c.last_success IS NULL THEN ''FULL'' ELSE c.load_mode END AS load_mode FROM control_schema.extract_runs r JOIN control_schema.source_config c ON c.table_name = r.table_name WHERE r.batch_id = ''', pipeline().RunId, ''' ORDER BY r.table_name;')\n",
+									"type": "Expression"
+								},
+								"queryTimeout": "02:00:00",
+								"partitionOption": "None"
+							},
+							"dataset": {
+								"referenceName": "ds_sql_source",
+								"type": "DatasetReference",
+								"parameters": {}
+							},
+							"firstRowOnly": false
+						}
+					},
+					{
+						"name": "LoadBronze",
+						"type": "DatabricksNotebook",
+						"dependsOn": [
+							{
+								"activity": "GetBatchDetails",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"notebookPath": "/finance/bronze_finance",
+							"baseParameters": {
+								"batch_id": {
+									"value": "@pipeline().RunId",
+									"type": "Expression"
+								},
+								"batch_info": {
+									"value": "@string(activity('GetBatchDetails').output.value)",
+									"type": "Expression"
+								},
+								"container": {
+									"value": "@pipeline().parameters.pContainer",
+									"type": "Expression"
+								}
+							}
+						},
+						"linkedServiceName": {
+							"referenceName": "AzureDatabricks1",
+							"type": "LinkedServiceReference"
+						}
+					},
+					{
+						"name": "LoadSilver",
+						"type": "DatabricksNotebook",
+						"dependsOn": [
+							{
+								"activity": "LoadBronze",
+								"dependencyConditions": [
+									"Succeeded"
+								]
+							}
+						],
+						"policy": {
+							"timeout": "0.12:00:00",
+							"retry": 0,
+							"retryIntervalInSeconds": 30,
+							"secureOutput": false,
+							"secureInput": false
+						},
+						"userProperties": [],
+						"typeProperties": {
+							"notebookPath": "/finance/silver_finance"
+						},
+						"linkedServiceName": {
+							"referenceName": "AzureDatabricks1",
+							"type": "LinkedServiceReference"
+						}
+					}
+				],
+				"concurrency": 1,
+				"policy": {
+					"elapsedTimeMetric": {}
+				},
+				"parameters": {
+					"pContainer": {
+						"type": "string",
+						"defaultValue": "raw"
+					}
+				},
+				"variables": {
+					"folder_path": {
+						"type": "String",
+						"defaultValue": "raw"
+					}
+				},
+				"annotations": [],
+				"lastPublishTime": "2026-11-24T21:45:39Z"
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/datasets/ds_sql_source')]",
+				"[concat(variables('factoryId'), '/linkedServices/LS_SQL_BANKING')]",
+				"[concat(variables('factoryId'), '/linkedServices/AzureDatabricks1')]",
+				"[concat(variables('factoryId'), '/datasets/ds_adls_parquet')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/DS_ADLS_BANKING')]",
+			"type": "Microsoft.DataFactory/factories/datasets",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"linkedServiceName": {
+					"referenceName": "LS_ADLS_BANKING",
+					"type": "LinkedServiceReference"
+				},
+				"parameters": {
+					"folderPath": {
+						"type": "string"
+					},
+					"fileName": {
+						"type": "string"
+					}
+				},
+				"annotations": [],
+				"type": "Parquet",
+				"typeProperties": {
+					"location": {
+						"type": "AzureBlobFSLocation",
+						"fileName": {
+							"value": "@dataset().fileName",
+							"type": "Expression"
+						},
+						"folderPath": {
+							"value": "@dataset().folderPath",
+							"type": "Expression"
+						},
+						"fileSystem": "raw"
+					},
+					"compressionCodec": "snappy"
+				},
+				"schema": []
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/linkedServices/LS_ADLS_BANKING')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/DS_SQL_BANKING')]",
+			"type": "Microsoft.DataFactory/factories/datasets",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"linkedServiceName": {
+					"referenceName": "LS_SQL_BANKING",
+					"type": "LinkedServiceReference"
+				},
+				"annotations": [],
+				"type": "AzureSqlTable",
+				"schema": [],
+				"typeProperties": {
+					"schema": "dbo",
+					"table": "customers"
+				}
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/linkedServices/LS_SQL_BANKING')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/ds_adls_parquet')]",
+			"type": "Microsoft.DataFactory/factories/datasets",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"linkedServiceName": {
+					"referenceName": "LS_ADLS_BANKING",
+					"type": "LinkedServiceReference"
+				},
+				"parameters": {
+					"folderpath": {
+						"type": "string"
+					},
+					"tablename": {
+						"type": "string"
+					}
+				},
+				"annotations": [],
+				"type": "Parquet",
+				"typeProperties": {
+					"location": {
+						"type": "AzureBlobFSLocation",
+						"fileName": {
+							"value": "@dataset().tablename",
+							"type": "Expression"
+						},
+						"folderPath": {
+							"value": "@dataset().folderpath",
+							"type": "Expression"
+						},
+						"fileSystem": "raw"
+					},
+					"compressionCodec": "snappy"
+				},
+				"schema": [
+					{
+						"name": "account_id",
+						"type": "UTF8"
+					},
+					{
+						"name": "customer_id",
+						"type": "UTF8"
+					},
+					{
+						"name": "branch_id",
+						"type": "UTF8"
+					},
+					{
+						"name": "account_type",
+						"type": "UTF8"
+					},
+					{
+						"name": "account_status",
+						"type": "UTF8"
+					},
+					{
+						"name": "opened_date",
+						"type": "DATE"
+					},
+					{
+						"name": "updated_at",
+						"type": "INT96"
+					},
+					{
+						"name": "is_deleted",
+						"type": "BOOLEAN"
+					},
+					{
+						"name": "load_date",
+						"type": "UTF8"
+					},
+					{
+						"name": "run_id",
+						"type": "UTF8"
+					}
+				]
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/linkedServices/LS_ADLS_BANKING')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/ds_sql_source')]",
+			"type": "Microsoft.DataFactory/factories/datasets",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"linkedServiceName": {
+					"referenceName": "LS_SQL_BANKING",
+					"type": "LinkedServiceReference"
+				},
+				"annotations": [],
+				"type": "AzureSqlTable",
+				"schema": [],
+				"typeProperties": {}
+			},
+			"dependsOn": [
+				"[concat(variables('factoryId'), '/linkedServices/LS_SQL_BANKING')]"
+			]
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/AzureDatabricks1')]",
+			"type": "Microsoft.DataFactory/factories/linkedServices",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"annotations": [],
+				"type": "AzureDatabricks",
+				"typeProperties": {
+					"domain": "https://adb-7405610402218119.19.azuredatabricks.net",
+					"accessToken": {
+						"type": "SecureString",
+						"value": "[parameters('AzureDatabricks1_accessToken')]"
+					},
+					"existingClusterId": "[parameters('AzureDatabricks1_properties_typeProperties_existingClusterId')]"
+				}
+			},
+			"dependsOn": []
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/LS_ADLS_BANKING')]",
+			"type": "Microsoft.DataFactory/factories/linkedServices",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"annotations": [],
+				"type": "AzureBlobFS",
+				"typeProperties": {
+					"url": "[parameters('LS_ADLS_BANKING_properties_typeProperties_url')]",
+					"accountKey": {
+						"type": "SecureString",
+						"value": "[parameters('LS_ADLS_BANKING_accountKey')]"
+					}
+				}
+			},
+			"dependsOn": []
+		},
+		{
+			"name": "[concat(parameters('factoryName'), '/LS_SQL_BANKING')]",
+			"type": "Microsoft.DataFactory/factories/linkedServices",
+			"apiVersion": "2018-06-01",
+			"properties": {
+				"annotations": [],
+				"type": "AzureSqlDatabase",
+				"typeProperties": {
+					"server": "[parameters('LS_SQL_BANKING_properties_typeProperties_server')]",
+					"database": "[parameters('LS_SQL_BANKING_properties_typeProperties_database')]",
+					"encrypt": "mandatory",
+					"trustServerCertificate": false,
+					"authenticationType": "SQL",
+					"userName": "[parameters('LS_SQL_BANKING_properties_typeProperties_userName')]",
+					"password": {
+						"type": "SecureString",
+						"value": "[parameters('LS_SQL_BANKING_password')]"
+					}
+				}
+			},
+			"dependsOn": []
+		}
+	]
+}
